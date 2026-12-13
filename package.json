@@ -1,0 +1,30 @@
+{
+  "name": "mock-interview-server",
+  "version": "1.0.0",
+  "description": "REST API Server for MockInterview AI mobile application built with Node.js, Express, MongoDB (Mongoose), and Google Gemini API Proxy",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "keywords": [
+    "mock-interview",
+    "express",
+    "mongodb",
+    "mongoose",
+    "gemini-ai",
+    "rest-api"
+  ],
+  "license": "ISC",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "mongoose": "^8.10.0",
+    "pdf-parse": "^2.4.5"
+  }
+}
