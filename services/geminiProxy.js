@@ -3,6 +3,22 @@ const pdfParseModule = require('pdf-parse');
 
 const DEFAULT_MODEL = 'gpt-4o-mini';
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
+const OPENAI_TTS_URL = 'https://api.openai.com/v1/audio/speech';
+const OPENAI_STT_URL = 'https://api.openai.com/v1/audio/transcriptions';
+const MAX_TTS_CHARS = 4000;
+const ALLOWED_TTS_VOICES = new Set([
+  'alloy',
+  'ash',
+  'coral',
+  'echo',
+  'fable',
+  'onyx',
+  'nova',
+  'sage',
+  'shimmer',
+]);
+const DEFAULT_STT_PROMPT =
+  'Phỏng vấn lập trình IT, React Native, Node.js, JavaScript, Frontend, Backend, API, FPS, CV, MongoDB';
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MAX_CACHE_ENTRIES = 200;
 
@@ -474,8 +490,239 @@ const generateContent = async (options) => {
   throw lastError || new Error('Failed to generate content from OpenAI API.');
 };
 
+/**
+ * Truncate overly long TTS text safely at MAX_TTS_CHARS (preferring sentence/word boundary).
+ * @param {string} text
+ * @returns {string}
+ */
+const truncateTtsText = (text) => {
+  const trimmed = text.trim();
+  if (trimmed.length <= MAX_TTS_CHARS) return trimmed;
+
+  const sliced = trimmed.slice(0, MAX_TTS_CHARS);
+  const lastSentenceEnd = Math.max(
+    sliced.lastIndexOf('. '),
+    sliced.lastIndexOf('! '),
+    sliced.lastIndexOf('? '),
+    sliced.lastIndexOf('\n')
+  );
+
+  if (lastSentenceEnd > MAX_TTS_CHARS * 0.7) {
+    return sliced.slice(0, lastSentenceEnd + 1).trim();
+  }
+
+  const lastSpace = sliced.lastIndexOf(' ');
+  return (lastSpace > MAX_TTS_CHARS * 0.8 ? sliced.slice(0, lastSpace) : sliced).trim();
+};
+
+/**
+ * Convert text to MP3 Base64 audio using OpenAI TTS (tts-1) with Key Rotation on 429.
+ */
+const textToSpeech = async ({ text, voice = 'nova', speed = 1.05 } = {}) => {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    const err = new Error('A non-empty "text" string is required.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const resolvedVoice =
+    typeof voice === 'string' && voice.trim().length > 0 ? voice.trim().toLowerCase() : 'nova';
+
+  if (!ALLOWED_TTS_VOICES.has(resolvedVoice)) {
+    const err = new Error(
+      `Invalid voice "${voice}". Supported voices: ${[...ALLOWED_TTS_VOICES].join(', ')}.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const parsedSpeed = speed === undefined || speed === null ? 1.05 : Number(speed);
+  if (Number.isNaN(parsedSpeed) || parsedSpeed < 0.25 || parsedSpeed > 4.0) {
+    const err = new Error('speed must be a number between 0.25 and 4.0.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const apiKeys = getApiKeys();
+  if (apiKeys.length === 0) {
+    const err = new Error('OPENAI_API_KEYS is not configured on the server.');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const safeInput = truncateTtsText(text);
+  const payload = {
+    model: 'tts-1',
+    voice: resolvedVoice,
+    input: safeInput,
+    speed: parsedSpeed,
+    response_format: 'mp3',
+  };
+
+  const totalKeys = apiKeys.length;
+  const startIndex = currentKeyIndex % totalKeys;
+  let lastError = null;
+  let quotaExceededCount = 0;
+
+  for (let attempt = 0; attempt < totalKeys; attempt++) {
+    const keyIndex = (startIndex + attempt) % totalKeys;
+    const apiKey = apiKeys[keyIndex];
+
+    try {
+      const response = await fetch(OPENAI_TTS_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (response.status === 429) {
+        quotaExceededCount += 1;
+        console.warn(
+          `[OpenAIProxy][TTS] API key #${keyIndex + 1} hit 429 Quota/Rate limit. Rotating to next key...`
+        );
+        currentKeyIndex = (keyIndex + 1) % totalKeys;
+        lastError = new Error('OpenAI TTS API quota or rate limit exceeded (429).');
+        lastError.statusCode = 429;
+        continue;
+      }
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        const message =
+          errorData?.error?.message || `OpenAI TTS request failed with status ${response.status}`;
+        const err = new Error(message);
+        err.statusCode = response.status >= 400 && response.status < 600 ? response.status : 502;
+        err.details = errorData?.error || null;
+        throw err;
+      }
+
+      currentKeyIndex = (keyIndex + 1) % totalKeys;
+
+      const arrayBuffer = await response.arrayBuffer();
+      const audioBase64 = Buffer.from(arrayBuffer).toString('base64');
+
+      return {
+        audioBase64,
+        mimeType: 'audio/mpeg',
+      };
+    } catch (error) {
+      if (error.statusCode === 429) {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  if (quotaExceededCount === totalKeys) {
+    const err = new Error('All configured OpenAI API keys have exceeded their quota (429). Please try again later.');
+    err.statusCode = 429;
+    throw err;
+  }
+
+  throw lastError || new Error('Failed to synthesize speech via OpenAI TTS API.');
+};
+
+/**
+ * Transcribe uploaded audio buffer using OpenAI Whisper (whisper-1) with Key Rotation on 429.
+ */
+const speechToText = async ({
+  buffer,
+  originalname = 'audio.m4a',
+  mimetype = 'audio/m4a',
+  language = 'vi',
+  prompt = DEFAULT_STT_PROMPT,
+} = {}) => {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    const err = new Error('A non-empty audio file buffer is required.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const apiKeys = getApiKeys();
+  if (apiKeys.length === 0) {
+    const err = new Error('OPENAI_API_KEYS is not configured on the server.');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const totalKeys = apiKeys.length;
+  const startIndex = currentKeyIndex % totalKeys;
+  let lastError = null;
+  let quotaExceededCount = 0;
+
+  for (let attempt = 0; attempt < totalKeys; attempt++) {
+    const keyIndex = (startIndex + attempt) % totalKeys;
+    const apiKey = apiKeys[keyIndex];
+
+    try {
+      const formData = new FormData();
+      const audioBlob = new Blob([buffer], { type: mimetype || 'audio/m4a' });
+      formData.append('file', audioBlob, originalname || 'audio.m4a');
+      formData.append('model', 'whisper-1');
+      formData.append('language', language);
+      formData.append('prompt', prompt);
+
+      const response = await fetch(OPENAI_STT_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: formData,
+      });
+
+      if (response.status === 429) {
+        quotaExceededCount += 1;
+        console.warn(
+          `[OpenAIProxy][STT] API key #${keyIndex + 1} hit 429 Quota/Rate limit. Rotating to next key...`
+        );
+        currentKeyIndex = (keyIndex + 1) % totalKeys;
+        lastError = new Error('OpenAI Whisper API quota or rate limit exceeded (429).');
+        lastError.statusCode = 429;
+        continue;
+      }
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const message =
+          data?.error?.message || `OpenAI Whisper request failed with status ${response.status}`;
+        const err = new Error(message);
+        err.statusCode = response.status >= 400 && response.status < 600 ? response.status : 502;
+        err.details = data?.error || null;
+        throw err;
+      }
+
+      currentKeyIndex = (keyIndex + 1) % totalKeys;
+
+      return {
+        text: typeof data?.text === 'string' ? data.text.trim() : '',
+      };
+    } catch (error) {
+      if (error.statusCode === 429) {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  if (quotaExceededCount === totalKeys) {
+    const err = new Error('All configured OpenAI API keys have exceeded their quota (429). Please try again later.');
+    err.statusCode = 429;
+    throw err;
+  }
+
+  throw lastError || new Error('Failed to transcribe audio via OpenAI Whisper API.');
+};
+
 module.exports = {
   generateContent,
+  textToSpeech,
+  speechToText,
   getCacheSize: () => responseCache.size,
   clearCache: () => responseCache.clear(),
 };

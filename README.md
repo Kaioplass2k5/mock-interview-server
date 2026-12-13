@@ -116,6 +116,10 @@ Content-Type: application/json
 - `POST /api/ai/generate`
   - Hỗ trợ `prompt` (chuỗi đơn — tự động cache RAM 30 phút nếu trùng lặp) **hoặc** `contents` (mảng lịch sử chat chuẩn Gemini).
   - Tùy chọn: `systemInstruction`, `responseMimeType` (vd: `"application/json"`), `inlineData` (`{ mimeType: "application/pdf", data: "<base64>" }`), `generationConfig`, `model`.
+- `POST /api/ai/tts` — Body JSON: `{ text, voice = "nova", speed = 1.05 }`.
+  - Gọi OpenAI TTS (`tts-1`, định dạng `mp3`, tự cắt gọn nếu vượt quá 4000 ký tự) và trả về `{ success: true, audioBase64, mimeType: "audio/mpeg" }`.
+- `POST /api/ai/stt` — `multipart/form-data` với field `audio` (hỗ trợ `.m4a`, `.mp3`, `.wav`, `.webm`, tối đa 25MB).
+  - Gọi OpenAI Whisper (`whisper-1`, `language: "vi"`, kèm prompt thuật ngữ IT) và trả về `{ success: true, text }`.
 
 ### Người dùng & Bảng xếp hạng (`/api/users`)
 - `POST /api/users/auth` — Body: `{ username, pin, deviceId }`.
