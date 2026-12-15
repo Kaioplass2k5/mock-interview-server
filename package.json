@@ -26,6 +26,7 @@
     "express-rate-limit": "^7.5.0",
     "mongoose": "^8.10.0",
     "multer": "^2.5.0",
+    "openai": "^7.74.0",
     "pdf-parse": "^2.4.5"
   }
 }

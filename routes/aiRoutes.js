@@ -1,61 +1,29 @@
 const express = require('express');
-const path = require('path');
 const multer = require('multer');
 const { generateContent, textToSpeech, speechToText } = require('../services/geminiProxy');
 
 const router = express.Router();
 
-const ALLOWED_AUDIO_EXTENSIONS = new Set(['.m4a', '.mp3', '.wav', '.webm']);
-const ALLOWED_AUDIO_MIMES = new Set([
-  'audio/m4a',
-  'audio/x-m4a',
-  'audio/mp4',
-  'audio/mpeg',
-  'audio/mp3',
-  'audio/wav',
-  'audio/x-wav',
-  'audio/wave',
-  'audio/webm',
-  'video/webm',
-]);
-
-const audioUpload = multer({
+const uploadAudio = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 25 * 1024 * 1024, // 25MB (OpenAI Whisper limit)
+    fileSize: 10 * 1024 * 1024, // 10MB
   },
-  fileFilter: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || '').toLowerCase();
-    const mime = (file.mimetype || '').toLowerCase();
-
-    if (ALLOWED_AUDIO_EXTENSIONS.has(ext) || ALLOWED_AUDIO_MIMES.has(mime)) {
-      return cb(null, true);
-    }
-
-    const err = new Error('Unsupported audio format. Supported formats: .m4a, .mp3, .wav, .webm.');
-    err.statusCode = 400;
-    return cb(err);
-  },
-});
+}).single('audio');
 
 const handleAudioUpload = (req, res, next) => {
-  audioUpload.single('audio')(req, res, (err) => {
+  uploadAudio(req, res, (err) => {
     if (!err) return next();
 
-    if (err instanceof multer.MulterError) {
-      if (err.code === 'LIMIT_FILE_SIZE') {
-        return res.status(413).json({
-          success: false,
-          message: 'Audio file is too large. Maximum allowed size is 25MB.',
-        });
-      }
-      return res.status(400).json({
+    console.error('[STT Error]', err);
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({
         success: false,
-        message: `Audio upload error: ${err.message}`,
+        message: 'Audio file is too large. Maximum allowed size is 10MB.',
       });
     }
 
-    return res.status(err.statusCode || 400).json({
+    return res.status(400).json({
       success: false,
       message: err.message || 'Invalid audio file upload.',
     });
@@ -152,7 +120,7 @@ router.post('/tts', async (req, res) => {
 
 /**
  * POST /api/ai/stt
- * Transcribe uploaded audio file (field "audio": .m4a, .mp3, .wav, .webm) using OpenAI Whisper.
+ * Transcribe uploaded audio file (field "audio", e.g., .m4a from Expo) using OpenAI Whisper SDK + toFile.
  */
 router.post('/stt', handleAudioUpload, async (req, res) => {
   try {
@@ -165,22 +133,19 @@ router.post('/stt', handleAudioUpload, async (req, res) => {
 
     const result = await speechToText({
       buffer: req.file.buffer,
-      originalname: req.file.originalname,
-      mimetype: req.file.mimetype,
+      originalname: req.file.originalname || 'recording.m4a',
+      mimetype: req.file.mimetype || 'audio/m4a',
     });
 
     return res.status(200).json({
       success: true,
       text: result.text,
     });
-  } catch (error) {
-    const statusCode = error.statusCode || 500;
-    console.error(`[AI STT Error] (${statusCode}):`, error.message);
-
-    return res.status(statusCode).json({
+  } catch (err) {
+    console.error('[STT Error]', err);
+    return res.status(500).json({
       success: false,
-      message: error.message || 'Internal server error while transcribing audio.',
-      ...(error.details ? { details: error.details } : {}),
+      message: err.message || 'Internal server error while transcribing audio.',
     });
   }
 });

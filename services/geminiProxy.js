@@ -1,10 +1,11 @@
 const crypto = require('crypto');
 const pdfParseModule = require('pdf-parse');
+const OpenAI = require('openai');
+const { toFile } = require('openai');
 
 const DEFAULT_MODEL = 'gpt-4o-mini';
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
 const OPENAI_TTS_URL = 'https://api.openai.com/v1/audio/speech';
-const OPENAI_STT_URL = 'https://api.openai.com/v1/audio/transcriptions';
 const MAX_TTS_CHARS = 4000;
 const ALLOWED_TTS_VOICES = new Set([
   'alloy',
@@ -18,9 +19,19 @@ const ALLOWED_TTS_VOICES = new Set([
   'shimmer',
 ]);
 const DEFAULT_STT_PROMPT =
-  'Phỏng vấn lập trình IT, React Native, Node.js, JavaScript, Frontend, Backend, API, FPS, CV, MongoDB';
+  'Phỏng vấn IT, React Native, Node.js, JavaScript, Frontend, Backend, API, FPS, CV, MongoDB';
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MAX_CACHE_ENTRIES = 200;
+
+// Cached OpenAI SDK clients keyed by API key
+const openaiClients = new Map();
+
+const getOpenAIClient = (apiKey) => {
+  if (!openaiClients.has(apiKey)) {
+    openaiClients.set(apiKey, new OpenAI({ apiKey }));
+  }
+  return openaiClients.get(apiKey);
+};
 
 // In-memory RAM cache for duplicate single-prompt requests
 const responseCache = new Map();
@@ -627,11 +638,11 @@ const textToSpeech = async ({ text, voice = 'nova', speed = 1.05 } = {}) => {
 };
 
 /**
- * Transcribe uploaded audio buffer using OpenAI Whisper (whisper-1) with Key Rotation on 429.
+ * Transcribe uploaded audio buffer using OpenAI SDK + toFile (whisper-1) with Key Rotation on 429.
  */
 const speechToText = async ({
   buffer,
-  originalname = 'audio.m4a',
+  originalname = 'recording.m4a',
   mimetype = 'audio/m4a',
   language = 'vi',
   prompt = DEFAULT_STT_PROMPT,
@@ -659,50 +670,31 @@ const speechToText = async ({
     const apiKey = apiKeys[keyIndex];
 
     try {
-      const formData = new FormData();
-      const audioBlob = new Blob([buffer], { type: mimetype || 'audio/m4a' });
-      formData.append('file', audioBlob, originalname || 'audio.m4a');
-      formData.append('model', 'whisper-1');
-      formData.append('language', language);
-      formData.append('prompt', prompt);
-
-      const response = await fetch(OPENAI_STT_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: formData,
+      const openai = getOpenAIClient(apiKey);
+      const audioFile = await toFile(buffer, originalname || 'recording.m4a', {
+        type: mimetype || 'audio/m4a',
       });
 
-      if (response.status === 429) {
+      const transcription = await openai.audio.transcriptions.create({
+        file: audioFile,
+        model: 'whisper-1',
+        language,
+        prompt,
+      });
+
+      currentKeyIndex = (keyIndex + 1) % totalKeys;
+
+      return {
+        text: typeof transcription?.text === 'string' ? transcription.text.trim() : '',
+      };
+    } catch (error) {
+      const status = error?.status || error?.statusCode;
+      if (status === 429) {
         quotaExceededCount += 1;
         console.warn(
           `[OpenAIProxy][STT] API key #${keyIndex + 1} hit 429 Quota/Rate limit. Rotating to next key...`
         );
         currentKeyIndex = (keyIndex + 1) % totalKeys;
-        lastError = new Error('OpenAI Whisper API quota or rate limit exceeded (429).');
-        lastError.statusCode = 429;
-        continue;
-      }
-
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        const message =
-          data?.error?.message || `OpenAI Whisper request failed with status ${response.status}`;
-        const err = new Error(message);
-        err.statusCode = response.status >= 400 && response.status < 600 ? response.status : 502;
-        err.details = data?.error || null;
-        throw err;
-      }
-
-      currentKeyIndex = (keyIndex + 1) % totalKeys;
-
-      return {
-        text: typeof data?.text === 'string' ? data.text.trim() : '',
-      };
-    } catch (error) {
-      if (error.statusCode === 429) {
         lastError = error;
         continue;
       }
