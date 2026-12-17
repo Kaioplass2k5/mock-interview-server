@@ -13,6 +13,14 @@ const router = express.Router();
  */
 router.post('/', requireAuth, async (req, res) => {
   try {
+    if (req.user.role === 'recruiter') {
+      return res.status(403).json({
+        success: false,
+        message:
+          'Tài khoản Doanh nghiệp không thể đặt lịch phỏng vấn ứng tuyển. Vui lòng dùng tài khoản Cá nhân (Personal).',
+      });
+    }
+
     const { campaignId, slotId, cvText, cvFileName, note } = req.body || {};
 
     if (!campaignId || !mongoose.Types.ObjectId.isValid(campaignId)) {

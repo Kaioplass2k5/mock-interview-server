@@ -324,6 +324,48 @@ router.post('/', requireAuth, requireRole('recruiter', 'admin'), async (req, res
 });
 
 /**
+ * GET /api/campaigns/submissions/mine
+ * Candidate fetches their own Company Campaign submissions & official review statuses (pending/passed/rejected).
+ */
+router.get('/submissions/mine', requireAuth, async (req, res) => {
+  try {
+    const subs = await CampaignSubmission.find({ candidateId: req.user._id })
+      .populate('campaignId', 'title companyName position level')
+      .sort({ updatedAt: -1 })
+      .lean();
+
+    const formatted = subs.map((s) => {
+      const camp = s.campaignId && typeof s.campaignId === 'object' ? s.campaignId : {};
+      return {
+        _id: String(s._id),
+        campaignId: String(camp._id || s.campaignId || ''),
+        campaignTitle: camp.title || 'Chiến dịch tuyển dụng',
+        companyName: camp.companyName || 'Doanh nghiệp',
+        position: camp.position || '',
+        level: camp.level || '',
+        reviewStatus: s.reviewStatus || 'pending',
+        recruiterNote: s.recruiterNote || '',
+        proctoringWarnings: s.proctoringWarnings || 0,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: formatted.length,
+      submissions: formatted,
+    });
+  } catch (error) {
+    console.error('[Get My Submissions Error]:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Lỗi máy chủ khi tải lịch sử ứng tuyển doanh nghiệp.',
+    });
+  }
+});
+
+/**
  * GET /api/campaigns/:id
  * Get single campaign details + whether current candidate already submitted.
  */
@@ -409,6 +451,14 @@ router.patch('/:id/status', requireAuth, requireRole('recruiter', 'admin'), asyn
  */
 router.post('/:id/submissions', requireAuth, async (req, res) => {
   try {
+    if (req.user.role === 'recruiter') {
+      return res.status(403).json({
+        success: false,
+        message:
+          'Tài khoản Doanh nghiệp không thể tham gia phỏng vấn ứng tuyển. Vui lòng dùng tài khoản Cá nhân (Personal).',
+      });
+    }
+
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ success: false, message: 'Invalid campaign ID.' });

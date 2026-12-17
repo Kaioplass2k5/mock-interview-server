@@ -180,6 +180,53 @@ router.get('/me', requireAuth, async (req, res) => {
 });
 
 /**
+ * PATCH /api/auth/profile
+ * Update authenticated user's displayName and avatarUrl (image URL or base64 data URI).
+ */
+router.patch('/profile', requireAuth, async (req, res) => {
+  try {
+    const { displayName, avatarUrl } = req.body || {};
+    const user = req.user;
+
+    if (typeof displayName === 'string') {
+      const cleanName = displayName.trim();
+      if (cleanName.length < 2) {
+        return res.status(400).json({
+          success: false,
+          message: 'Tên hiển thị phải có ít nhất 2 ký tự.',
+        });
+      }
+      user.displayName = cleanName.slice(0, 80);
+    }
+
+    if (typeof avatarUrl === 'string') {
+      if (avatarUrl.length > 3 * 1024 * 1024) {
+        return res.status(413).json({
+          success: false,
+          message: 'Ảnh đại diện quá lớn. Vui lòng chọn ảnh nhỏ hơn 2MB.',
+        });
+      }
+      user.avatarUrl = avatarUrl.trim();
+    }
+
+    user.lastActiveAt = new Date();
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Đã cập nhật hồ sơ cá nhân.',
+      user: user.toJSON(),
+    });
+  } catch (error) {
+    console.error('[Auth Update Profile Error]:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Lỗi máy chủ khi cập nhật hồ sơ.',
+    });
+  }
+});
+
+/**
  * POST /api/auth/business-request
  * Personal user requests upgrade to Business (recruiter) -> status becomes 'pending'.
  */

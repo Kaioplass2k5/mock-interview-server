@@ -715,6 +715,8 @@ module.exports = {
   generateContent,
   textToSpeech,
   speechToText,
+  parsePdfBuffer,
+  sanitizeBase64,
   getCacheSize: () => responseCache.size,
   clearCache: () => responseCache.clear(),
 };

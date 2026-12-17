@@ -1,11 +1,88 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const Campaign = require('../models/Campaign');
+const CampaignSubmission = require('../models/CampaignSubmission');
+const InterviewBooking = require('../models/InterviewBooking');
+const InterviewHistory = require('../models/InterviewHistory');
 const { requireAuth, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 
 router.use(requireAuth, requireRole('admin'));
+
+/**
+ * GET /api/admin/overview
+ * Return system-wide metrics, recent recruitment campaigns, and users list for Admin Dashboard.
+ */
+router.get('/overview', async (_req, res) => {
+  try {
+    const [
+      totalUsers,
+      totalCandidates,
+      totalRecruiters,
+      pendingBusinessRequests,
+      totalCampaigns,
+      activeCampaigns,
+      totalSubmissions,
+      totalHrBookings,
+      totalPracticeInterviews,
+      recentCampaignsRaw,
+      recentUsers,
+    ] = await Promise.all([
+      User.countDocuments({}),
+      User.countDocuments({ role: 'candidate' }),
+      User.countDocuments({ role: 'recruiter' }),
+      User.countDocuments({ businessStatus: 'pending' }),
+      Campaign.countDocuments({}),
+      Campaign.countDocuments({ status: 'active' }),
+      CampaignSubmission.countDocuments({}),
+      InterviewBooking.countDocuments({}),
+      InterviewHistory.countDocuments({}),
+      Campaign.find({}).sort({ createdAt: -1 }).limit(30).lean(),
+      User.find({})
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .select('username displayName email avatarUrl role businessStatus xp totalInterviews avgScore createdAt')
+        .lean(),
+    ]);
+
+    const campaignIds = recentCampaignsRaw.map((c) => c._id);
+    const subCounts = await CampaignSubmission.aggregate([
+      { $match: { campaignId: { $in: campaignIds } } },
+      { $group: { _id: '$campaignId', count: { $sum: 1 } } },
+    ]);
+    const subMap = new Map(subCounts.map((s) => [String(s._id), s.count]));
+
+    const recentCampaigns = recentCampaignsRaw.map((c) => ({
+      ...c,
+      submissionsCount: subMap.get(String(c._id)) || 0,
+    }));
+
+    return res.status(200).json({
+      success: true,
+      stats: {
+        totalUsers,
+        totalCandidates,
+        totalRecruiters,
+        pendingBusinessRequests,
+        totalCampaigns,
+        activeCampaigns,
+        totalSubmissions,
+        totalHrBookings,
+        totalPracticeInterviews,
+      },
+      campaigns: recentCampaigns,
+      users: recentUsers,
+    });
+  } catch (error) {
+    console.error('[Admin Overview Error]:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Lỗi máy chủ khi tải thống kê hệ thống.',
+    });
+  }
+});
 
 /**
  * GET /api/admin/business-requests

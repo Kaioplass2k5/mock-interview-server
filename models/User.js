@@ -31,6 +31,10 @@ const userSchema = new mongoose.Schema(
       default: '',
       maxlength: [80, 'Display name must be at most 80 characters'],
     },
+    avatarUrl: {
+      type: String,
+      default: '',
+    },
     email: {
       type: String,
       unique: true,

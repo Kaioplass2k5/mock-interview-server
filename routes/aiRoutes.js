@@ -1,6 +1,12 @@
 const express = require('express');
 const multer = require('multer');
-const { generateContent, textToSpeech, speechToText } = require('../services/geminiProxy');
+const {
+  generateContent,
+  textToSpeech,
+  speechToText,
+  parsePdfBuffer,
+  sanitizeBase64,
+} = require('../services/geminiProxy');
 
 const router = express.Router();
 
@@ -146,6 +152,37 @@ router.post('/stt', handleAudioUpload, async (req, res) => {
     return res.status(500).json({
       success: false,
       message: err.message || 'Internal server error while transcribing audio.',
+    });
+  }
+});
+
+/**
+ * POST /api/ai/parse-pdf
+ * Extract plain text from a Base64 PDF CV for Campaign Mode / HR Booking.
+ */
+router.post('/parse-pdf', async (req, res) => {
+  try {
+    const { pdfBase64 } = req.body || {};
+    const clean = sanitizeBase64(pdfBase64);
+    if (!clean) {
+      return res.status(400).json({
+        success: false,
+        message: 'pdfBase64 is required.',
+      });
+    }
+
+    const buffer = Buffer.from(clean, 'base64');
+    const text = await parsePdfBuffer(buffer);
+
+    return res.status(200).json({
+      success: true,
+      text: text || '',
+    });
+  } catch (err) {
+    console.error('[Parse PDF Error]:', err.message);
+    return res.status(400).json({
+      success: false,
+      message: err.message || 'Không thể đọc nội dung file PDF.',
     });
   }
 });
