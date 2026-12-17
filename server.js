@@ -1,12 +1,18 @@
 require('dotenv').config();
 
+const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const connectDB = require('./config/db');
 const { verifyAppSecret } = require('./middleware/auth');
+const { attachGeminiLiveWebSocket } = require('./services/geminiLiveProxy');
 
 const aiRoutes = require('./routes/aiRoutes');
+const authRoutes = require('./routes/authRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const campaignRoutes = require('./routes/campaignRoutes');
+const bookingRoutes = require('./routes/bookingRoutes');
 const userRoutes = require('./routes/userRoutes');
 const interviewRoutes = require('./routes/interviewRoutes');
 const roadmapRoutes = require('./routes/roadmapRoutes');
@@ -56,6 +62,10 @@ app.use('/api', verifyAppSecret);
 
 // Mount API routes
 app.use('/api/ai', aiRateLimiter, aiRoutes);
+app.use('/api/auth', authRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/campaigns', campaignRoutes);
+app.use('/api/bookings', bookingRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/interviews', interviewRoutes);
 app.use('/api/roadmaps', roadmapRoutes);
@@ -96,8 +106,10 @@ const PORT = process.env.PORT || 5000;
 const startServer = async () => {
   try {
     await connectDB();
-    app.listen(PORT, () => {
-      console.log(`[Server] MockInterview AI API running on port ${PORT}`);
+    const httpServer = http.createServer(app);
+    attachGeminiLiveWebSocket(httpServer);
+    httpServer.listen(PORT, () => {
+      console.log(`[Server] MockInterview AI API & Gemini Live WS running on port ${PORT}`);
     });
   } catch (error) {
     console.error('[Server] Startup aborted:', error.message);

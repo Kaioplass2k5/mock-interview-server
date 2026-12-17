@@ -6,7 +6,12 @@ const roadmapDaySchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 1,
-      max: 30,
+      max: 90,
+    },
+    periodLabel: {
+      type: String,
+      default: '',
+      trim: true,
     },
     title: {
       type: String,
@@ -61,6 +66,15 @@ const roadmapSchema = new mongoose.Schema(
       type: String,
       default: '',
       trim: true,
+    },
+    durationType: {
+      type: String,
+      enum: ['14d', '30d', '3m'],
+      default: '14d',
+    },
+    cvContext: {
+      type: String,
+      default: '',
     },
     title: {
       type: String,

@@ -93,25 +93,48 @@ router.post('/auth', async (req, res) => {
   }
 });
 
+const computeRankFromXp = (xp) => {
+  const val = Number(xp) || 0;
+  if (val >= 2300) return 'Tech Lead';
+  if (val >= 1300) return 'Senior';
+  if (val >= 650) return 'Junior';
+  if (val >= 250) return 'Fresher';
+  return 'Intern';
+};
+
 /**
  * GET /api/users/leaderboard
- * Return Top 15 users by highest XP (pin hidden).
+ * Return Top 15 users sorted by Compound Index { xp: -1, avgScore: -1 } (pin hidden).
  */
 router.get('/leaderboard', async (_req, res) => {
   try {
     const topUsers = await User.find({})
-      .sort({ xp: -1, averageScore: -1, createdAt: 1 })
+      .sort({ xp: -1, avgScore: -1, averageScore: -1, createdAt: 1 })
       .limit(15)
-      .select('username rank xp badges averageScore')
+      .select('username rank xp badges avgScore averageScore streak totalInterviews')
       .lean();
 
-    const leaderboard = topUsers.map((user) => ({
-      username: user.username,
-      rank: user.rank,
-      xp: user.xp,
-      badgesCount: Array.isArray(user.badges) ? user.badges.length : 0,
-      averageScore: user.averageScore,
-    }));
+    const leaderboard = topUsers.map((user) => {
+      const scoreVal =
+        typeof user.avgScore === 'number' && user.avgScore > 0
+          ? user.avgScore
+          : typeof user.averageScore === 'number'
+          ? user.averageScore
+          : 0;
+      const xpVal = Number(user.xp) || 0;
+      return {
+        _id: user._id,
+        id: String(user._id),
+        username: user.username,
+        rank: user.rank || computeRankFromXp(xpVal),
+        xp: xpVal,
+        badgesCount: Array.isArray(user.badges) ? user.badges.length : 0,
+        avgScore: scoreVal,
+        averageScore: scoreVal,
+        streak: Number(user.streak) || 1,
+        totalInterviews: Number(user.totalInterviews) || 0,
+      };
+    });
 
     return res.status(200).json({
       success: true,
@@ -128,13 +151,12 @@ router.get('/leaderboard', async (_req, res) => {
 });
 
 /**
- * PATCH /api/users/:id/progress
- * Update user's xp, rank, streak, and badges.
+ * GET /api/users/:id
+ * Fetch a single user's profile from MongoDB.
  */
-router.patch('/:id/progress', async (req, res) => {
+router.get('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -142,29 +164,44 @@ router.patch('/:id/progress', async (req, res) => {
       });
     }
 
-    const { xp, rank, streak, badges } = req.body || {};
+    const user = await User.findById(id);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found.',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      user: user.toJSON(),
+    });
+  } catch (error) {
+    console.error('[Get User Profile Error]:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error while fetching user profile.',
+    });
+  }
+});
+
+/**
+ * Shared handler for updating user profile/progress (streak, badges, defaultCv, targetRole, targetLevel).
+ * Note: XP & avgScore are primarily Backend-driven via POST /api/interviews & PATCH /api/roadmaps/:userId/toggle-day.
+ */
+const handleUpdateUserProgress = async (req, res) => {
+  try {
+    const id = req.params.id || req.body?.userId;
+
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid user ID format.',
+      });
+    }
+
+    const { streak, badges, unlockedBadges, defaultCv, targetRole, targetLevel } = req.body || {};
     const updates = { lastActiveAt: new Date() };
-
-    if (xp !== undefined) {
-      const parsedXp = Number(xp);
-      if (Number.isNaN(parsedXp) || parsedXp < 0) {
-        return res.status(400).json({
-          success: false,
-          message: 'xp must be a non-negative number.',
-        });
-      }
-      updates.xp = parsedXp;
-    }
-
-    if (rank !== undefined) {
-      if (typeof rank !== 'string' || rank.trim().length === 0) {
-        return res.status(400).json({
-          success: false,
-          message: 'rank must be a non-empty string.',
-        });
-      }
-      updates.rank = rank.trim();
-    }
 
     if (streak !== undefined) {
       const parsedStreak = Number(streak);
@@ -185,6 +222,20 @@ router.patch('/:id/progress', async (req, res) => {
         });
       }
       updates.badges = badges;
+    } else if (unlockedBadges && typeof unlockedBadges === 'object') {
+      updates.badges = Object.entries(unlockedBadges)
+        .filter(([, unlockedAt]) => Boolean(unlockedAt))
+        .map(([badgeId, unlockedAt]) => ({ id: badgeId, unlockedAt }));
+    }
+
+    if (defaultCv !== undefined) {
+      updates.defaultCv = defaultCv;
+    }
+    if (typeof targetRole === 'string') {
+      updates.targetRole = targetRole.trim();
+    }
+    if (typeof targetLevel === 'string') {
+      updates.targetLevel = targetLevel.trim();
     }
 
     const updatedUser = await User.findByIdAndUpdate(
@@ -218,6 +269,10 @@ router.patch('/:id/progress', async (req, res) => {
       message: 'Internal server error while updating user progress.',
     });
   }
-});
+};
+
+router.patch('/:id/progress', handleUpdateUserProgress);
+router.put('/:id/sync', handleUpdateUserProgress);
+router.post('/sync', handleUpdateUserProgress);
 
 module.exports = router;

@@ -34,6 +34,12 @@ const interviewHistorySchema = new mongoose.Schema(
       required: [true, 'userId is required'],
       index: true,
     },
+    sessionId: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
     position: {
       type: String,
       required: [true, 'Interview position is required'],
@@ -50,15 +56,28 @@ const interviewHistorySchema = new mongoose.Schema(
       min: 0,
       max: 100,
     },
+    overallPassed: {
+      type: Boolean,
+      default: false,
+    },
+    completed: {
+      type: Boolean,
+      default: true,
+    },
     // Điểm từng vòng (ví dụ: [{ roundName: 'Technical', score: 85, feedback: '...' }] hoặc object)
     roundScores: {
       type: mongoose.Schema.Types.Mixed,
       default: [],
     },
-    // Điểm 6 trục Radar (ví dụ: { technical, problemSolving, systemDesign, communication, cultureFit, confidence })
+    // Điểm 6 trục Radar (ví dụ: { technical, algorithms, communication, cvJdMatch, problemSolving, attitude })
     radarScores: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
+    },
+    // Chi tiết Explainable AI cho từng tiêu chí Radar
+    criteriaDetails: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
     },
     // Chi tiết hội thoại giữa ứng viên và AI
     conversation: {
@@ -97,5 +116,6 @@ const interviewHistorySchema = new mongoose.Schema(
 );
 
 interviewHistorySchema.index({ userId: 1, createdAt: -1 });
+interviewHistorySchema.index({ userId: 1, sessionId: 1 });
 
 module.exports = mongoose.model('InterviewHistory', interviewHistorySchema);

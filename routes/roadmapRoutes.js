@@ -5,7 +5,17 @@ const User = require('../models/User');
 
 const router = express.Router();
 
-const DEFAULT_XP_PER_DAY = 50;
+const DEFAULT_XP_PER_DAY = 35;
+const ALLOWED_DURATION_TYPES = new Set(['14d', '30d', '3m']);
+
+const computeRankFromXp = (xp) => {
+  const val = Number(xp) || 0;
+  if (val >= 2300) return 'Tech Lead';
+  if (val >= 1300) return 'Senior';
+  if (val >= 650) return 'Junior';
+  if (val >= 250) return 'Fresher';
+  return 'Intern';
+};
 
 /**
  * GET /api/roadmaps/:userId
@@ -51,7 +61,17 @@ router.get('/:userId', async (req, res) => {
  */
 router.post('/', async (req, res) => {
   try {
-    const { userId, targetRole, targetLevel, title, summary, xpPerDay, days } = req.body || {};
+    const {
+      userId,
+      targetRole,
+      targetLevel,
+      durationType,
+      cvContext,
+      title,
+      summary,
+      xpPerDay,
+      days,
+    } = req.body || {};
 
     if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
       return res.status(400).json({
@@ -75,19 +95,43 @@ router.post('/', async (req, res) => {
       });
     }
 
+    const resolvedDurationType = ALLOWED_DURATION_TYPES.has(durationType)
+      ? durationType
+      : '14d';
+
+    const defaultPeriodPrefix =
+      resolvedDurationType === '30d'
+        ? 'Tuần'
+        : resolvedDurationType === '3m'
+        ? 'Tháng'
+        : 'Ngày';
+
     const normalizedDays = days.map((item, index) => {
       const dayNum = Number(item.day) || index + 1;
       const isCompleted = Boolean(item.completed);
       return {
         ...item,
         day: dayNum,
+        periodLabel:
+          typeof item.periodLabel === 'string' && item.periodLabel.trim().length > 0
+            ? item.periodLabel.trim()
+            : `${defaultPeriodPrefix} ${dayNum}`,
         title:
           typeof item.title === 'string' && item.title.trim().length > 0
             ? item.title.trim()
-            : `Day ${dayNum}`,
-        focus: typeof item.focus === 'string' ? item.focus.trim() : '',
+            : `${defaultPeriodPrefix} ${dayNum}`,
+        focus:
+          typeof item.focus === 'string'
+            ? item.focus.trim()
+            : typeof item.focusArea === 'string'
+            ? item.focusArea.trim()
+            : '',
         tasks: Array.isArray(item.tasks) ? item.tasks : [],
-        resources: Array.isArray(item.resources) ? item.resources : [],
+        resources: Array.isArray(item.resources)
+          ? item.resources
+          : item.resourceHint
+          ? [item.resourceHint]
+          : [],
         estimatedMinutes:
           typeof item.estimatedMinutes === 'number' && item.estimatedMinutes >= 0
             ? item.estimatedMinutes
@@ -102,6 +146,13 @@ router.post('/', async (req, res) => {
         ? Number(xpPerDay)
         : DEFAULT_XP_PER_DAY;
 
+    const defaultTitle =
+      resolvedDurationType === '30d'
+        ? 'Lộ trình luyện phỏng vấn 30 ngày (4 tuần)'
+        : resolvedDurationType === '3m'
+        ? 'Lộ trình phát triển sự nghiệp 3 tháng'
+        : 'Lộ trình luyện phỏng vấn 14 ngày';
+
     const roadmap = await Roadmap.findOneAndUpdate(
       { userId },
       {
@@ -109,10 +160,12 @@ router.post('/', async (req, res) => {
           userId,
           targetRole: typeof targetRole === 'string' ? targetRole.trim() : '',
           targetLevel: typeof targetLevel === 'string' ? targetLevel.trim() : '',
+          durationType: resolvedDurationType,
+          cvContext: typeof cvContext === 'string' ? cvContext.slice(0, 4000) : '',
           title:
             typeof title === 'string' && title.trim().length > 0
               ? title.trim()
-              : 'Lộ trình luyện phỏng vấn 14 ngày',
+              : defaultTitle,
           summary: typeof summary === 'string' ? summary : '',
           xpPerDay: parsedXpPerDay,
           days: normalizedDays,
@@ -217,6 +270,7 @@ router.patch('/:userId/toggle-day', async (req, res) => {
 
     if (xpDelta !== 0) {
       user.xp = Math.max(0, (user.xp || 0) + xpDelta);
+      user.rank = computeRankFromXp(user.xp);
       user.lastActiveAt = new Date();
       await user.save();
     }
@@ -228,6 +282,7 @@ router.patch('/:userId/toggle-day', async (req, res) => {
       day: targetDay,
       xpDelta,
       userXp: user.xp,
+      userRank: user.rank,
       roadmap: roadmap.toJSON(),
     });
   } catch (error) {
