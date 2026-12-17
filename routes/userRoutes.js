@@ -111,7 +111,7 @@ router.get('/leaderboard', async (_req, res) => {
     const topUsers = await User.find({})
       .sort({ xp: -1, avgScore: -1, averageScore: -1, createdAt: 1 })
       .limit(15)
-      .select('username rank xp badges avgScore averageScore streak totalInterviews')
+      .select('username displayName avatarUrl rank xp badges avgScore averageScore streak totalInterviews')
       .lean();
 
     const leaderboard = topUsers.map((user) => {
@@ -122,10 +122,17 @@ router.get('/leaderboard', async (_req, res) => {
           ? user.averageScore
           : 0;
       const xpVal = Number(user.xp) || 0;
+      const displayName =
+        typeof user.displayName === 'string' && user.displayName.trim()
+          ? user.displayName.trim()
+          : user.username;
       return {
         _id: user._id,
         id: String(user._id),
         username: user.username,
+        displayName,
+        name: displayName,
+        avatarUrl: typeof user.avatarUrl === 'string' ? user.avatarUrl : '',
         rank: user.rank || computeRankFromXp(xpVal),
         xp: xpVal,
         badgesCount: Array.isArray(user.badges) ? user.badges.length : 0,

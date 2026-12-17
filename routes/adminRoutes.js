@@ -59,6 +59,12 @@ router.get('/overview', async (_req, res) => {
       submissionsCount: subMap.get(String(c._id)) || 0,
     }));
 
+    const normalizedUsers = recentUsers.map((u) => ({
+      ...u,
+      role: u.role || 'candidate',
+      businessStatus: u.businessStatus || 'none',
+    }));
+
     return res.status(200).json({
       success: true,
       stats: {
@@ -73,7 +79,7 @@ router.get('/overview', async (_req, res) => {
         totalPracticeInterviews,
       },
       campaigns: recentCampaigns,
-      users: recentUsers,
+      users: normalizedUsers,
     });
   } catch (error) {
     console.error('[Admin Overview Error]:', error.message);
