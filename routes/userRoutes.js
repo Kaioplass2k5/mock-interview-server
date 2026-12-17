@@ -108,7 +108,12 @@ const computeRankFromXp = (xp) => {
  */
 router.get('/leaderboard', async (_req, res) => {
   try {
-    const topUsers = await User.find({})
+    // Only Personal (candidate) accounts appear on the Top 15 XP Leaderboard; exclude Business (recruiter) & Admin
+    const topUsers = await User.find({
+      role: { $nin: ['recruiter', 'admin'] },
+      businessStatus: { $ne: 'approved' },
+      email: { $ne: 'admin@mockinterview.ai' },
+    })
       .sort({ xp: -1, avgScore: -1, averageScore: -1, createdAt: 1 })
       .limit(15)
       .select('username displayName avatarUrl rank xp badges avgScore averageScore streak totalInterviews')
